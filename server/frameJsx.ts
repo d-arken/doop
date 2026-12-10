@@ -92,29 +92,42 @@ export function exportFrameJsx(documentHtml: string) {
   if (documentHtml.includes('<div data-doop-react-root'))
     throw new Error('This live React frame has no saved visual markup. Capture it with set_jsx first.')
   const sheets: string[] = []
-  const jsx: string[] = []
+  const headNodes: string[] = []
+  let hasAuthoredHead = false
   for (const el of head.childNodes.filter(isElement)) {
-    if (el.tagName === 'link' && attribute(el, 'rel') === 'stylesheet') jsx.push(jsxNode(el, 3))
+    if (el.tagName === 'link' && attribute(el, 'rel')?.toLowerCase() === 'stylesheet') {
+      headNodes.push(jsxNode(el, 4))
+      hasAuthoredHead = true
+    }
     if (el.tagName !== 'style') continue
     const css = textOf(el)
-    if (
-      attribute(el, 'data-doop-jsx-utilities') === utilitySheetHash(css) ||
-      attribute(el, DOOP_ATTR.tokens) !== undefined
-    ) {
+    if (attribute(el, 'data-doop-jsx-utilities') === utilitySheetHash(css)) {
+      sheets.push(css)
+      headNodes.push(indent(4) + '<style data-doop-utility-slot="" />')
+    } else if (attribute(el, DOOP_ATTR.tokens) !== undefined) {
       sheets.push(css)
     } else {
-      jsx.push(jsxNode(el, 3))
+      headNodes.push(jsxNode(el, 4))
+      hasAuthoredHead = true
     }
   }
-  // set_jsx preserves the frame theme on <html>. Keep it as document metadata
-  // so successive reads and writes never introduce nested theme wrappers.
   const theme = attribute(root, DOOP_ATTR.theme)
-  const wrapper = propsOf(body)
-  if (wrapper) jsx.push(indent(3) + '<div' + wrapper + '>')
-  jsx.push(...body.childNodes.map((n) => jsxNode(n, wrapper ? 4 : 3)).filter(Boolean))
-  if (wrapper) jsx.push(indent(3) + '</div>')
+  const document = hasAuthoredHead || root.attrs.length > 0 || head.attrs.length > 0 || body.attrs.length > 0
+  const children = body.childNodes.map((n) => jsxNode(n, document ? 4 : 3)).filter(Boolean)
+  const jsx = document
+    ? [
+        indent(2) + '<html' + propsOf(root) + '>',
+        indent(3) + '<head' + propsOf(head) + '>',
+        ...headNodes,
+        indent(3) + '</head>',
+        indent(3) + '<body' + propsOf(body) + '>',
+        ...children,
+        indent(3) + '</body>',
+        indent(2) + '</html>',
+      ]
+    : [indent(2) + '<>', ...children, indent(2) + '</>']
   return {
-    jsx: ['export default function Frame() {', '  return (', '    <>', ...jsx, '    </>', '  )', '}'].join('\n'),
+    jsx: ['export default function Frame() {', '  return (', ...jsx, '  )', '}'].join('\n'),
     css: sheets.join('\n'),
     ...(theme ? { theme } : {}),
   }

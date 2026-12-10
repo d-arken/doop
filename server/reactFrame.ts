@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises'
 import { Scanner } from '@tailwindcss/oxide'
 import { build, type BuildOptions } from 'esbuild'
 import { compile } from 'tailwindcss'
+import { parse, parseFragment, serializeOuter, type DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { tailwindName, type DesignToken } from '../shared/designTokens.ts'
 
 // A single ESM dependency for all screens. A sandboxed iframe has its own
@@ -102,9 +103,29 @@ async function initialMarkup(script: string): Promise<string> {
               worker.onerror = (error) => reject(new Error(error.message || 'JSX render failed'))
             })
             const purifier = (window as unknown as { DOMPurify: typeof import('dompurify').default }).DOMPurify
-            return purifier.sanitize(html, {
-              FORCE_BODY: true,
-              FORBID_TAGS: ['template', 'link', 'meta', 'base', 'animate', 'animateMotion', 'animateTransform', 'set'],
+            // Only ordinary web stylesheets survive capture. The worker and
+            // this page remain offline while opening and sanitizing the document.
+            purifier.addHook('afterSanitizeAttributes', (element) => {
+              if (element.localName !== 'link') return
+              const href = element.getAttribute('href')
+              const url = href && URL.parse(href, 'https://frame.invalid/')
+              if (
+                element.namespaceURI !== 'http://www.w3.org/1999/xhtml' ||
+                element.getAttribute('rel')?.toLowerCase() !== 'stylesheet' ||
+                !url ||
+                !['https:', 'http:'].includes(url.protocol)
+              )
+                element.remove()
+            })
+            // Fragment captures keep leading styles in the body. An exported
+            // document keeps its actual head, html attributes and body attributes.
+            const document = /^(?:<!doctype html>\s*)?<html[\s>]/i.test(html.trimStart())
+              ? html
+              : '<html><head></head><body>' + html + '</body></html>'
+            return purifier.sanitize(document, {
+              WHOLE_DOCUMENT: true,
+              ADD_TAGS: ['link'],
+              FORBID_TAGS: ['template', 'meta', 'base', 'animate', 'animateMotion', 'animateTransform', 'set'],
               FORBID_ATTR: ['action', 'formaction', 'ping', 'srcdoc'],
             })
           } finally {
@@ -135,7 +156,18 @@ async function screenStyles(markup: string, tokens: readonly DesignToken[]) {
 export async function buildReactFrame(source: string, tokens: readonly DesignToken[]): Promise<string> {
   const markup = await initialMarkup(await screenScript(source))
   const css = await screenStyles(markup, tokens)
-  const html = `<!doctype html><html><head><meta charset="utf-8">${jsxSourceMeta(source)}<style data-doop-jsx-utilities="${utilitySheetHash(css)}">${css.replace(/<\/style/gi, '<\\/style')}</style></head><body>${markup}</body></html>`
+  const document = parse(markup)
+  const root = document.childNodes.find((el): el is Tree.Element => 'tagName' in el && el.tagName === 'html')!
+  const head = root.childNodes.find((el): el is Tree.Element => 'tagName' in el && el.tagName === 'head')!
+  const sheet = parseFragment(
+    `<style data-doop-jsx-utilities="${utilitySheetHash(css)}">${css.replace(/<\/style/gi, '<\\/style')}</style>`,
+  ).childNodes[0]!
+  const slot = head.childNodes.findIndex(
+    (el) => 'tagName' in el && el.tagName === 'style' && el.attrs.some((a) => a.name === 'data-doop-utility-slot'),
+  )
+  head.childNodes.splice(Math.max(slot, 0), slot < 0 ? 0 : 1, sheet)
+  head.childNodes.unshift(...parseFragment(`<meta charset="utf-8">${jsxSourceMeta(source)}`).childNodes)
+  const html = '<!doctype html>' + serializeOuter(root)
   if (Buffer.byteLength(html) > MAX_SNAPSHOT_BYTES)
     throw new Error('JSX snapshot exceeds 256 KiB including source and CSS')
   return html

@@ -108,6 +108,47 @@ describe.skipIf(!findBrowserPath())('frame runtime body attributes', () => {
     expect(await frame.$eval('textarea', (el) => el.value)).toBe('line 1\nline 2')
   })
 
+  it('keeps document selectors and linked styles in cascade order after a JSX text edit', async () => {
+    const first = await buildReactFrame('export default () => <h1>Before</h1>', [])
+    const edited = first
+      .replace('<html>', '<html class="layout" lang="en">')
+      .replace('<body>', '<body class="glaze" style="padding: 7px">')
+      .replace(
+        '<style data-doop-jsx-utilities',
+        '<link rel="stylesheet" href="/project.css" media="screen"><style data-doop-jsx-utilities',
+      )
+      .replace('</head>', '<style>html.layout > body.glaze > h1 { color: rgb(1, 2, 3) }</style></head>')
+    const source = exportFrameJsx(edited).jsx.replace('Before', 'After')
+    const second = await buildReactFrame(source, [])
+    expect(exportFrameJsx(second).jsx).toBe(source)
+    await page.setRequestInterception(true)
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname === '/project.css')
+        void request.respond({ contentType: 'text/css', body: 'body.glaze > h1 { letter-spacing: 3px }' })
+      else void request.continue()
+    })
+    await page.setContent(second)
+    expect(
+      await page.evaluate(() => ({
+        attributes: [document.documentElement.className, document.documentElement.lang, document.body.className],
+        styles: [...document.head.querySelectorAll('link,style')].map((el) => el.getAttribute('href') ?? el.tagName),
+        media: document.querySelector('link')?.media,
+        letterSpacing: getComputedStyle(document.querySelector('h1')!).letterSpacing,
+        heading: document.querySelector('h1')?.textContent,
+        color: getComputedStyle(document.querySelector('h1')!).color,
+        padding: getComputedStyle(document.body).padding,
+      })),
+    ).toEqual({
+      attributes: ['layout', 'en', 'glaze'],
+      styles: ['/project.css', 'STYLE', 'STYLE'],
+      media: 'screen',
+      letterSpacing: '3px',
+      heading: 'After',
+      color: 'rgb(1, 2, 3)',
+      padding: '7px',
+    })
+  })
+
   it('applies styles scoped under a body class', async () => {
     await render(
       '<!doctype html><html><head><style>.glaze{background:rgb(1, 2, 3);padding:7px}</style></head>' +
