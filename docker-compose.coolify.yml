@@ -1,9 +1,9 @@
 # Coolify: New resource → Private repository (GitHub App) → d-arken/doop, branch `main`,
 # build pack "Docker Compose", compose file `/docker-compose.coolify.yml`. Domain on the `doop` service: https://doop.darkm.dev
 #
-# Sign-in is Authentik (deploy/coolify/authentik.yml, its own Coolify resource at https://auth.darkm.dev).
-# The OIDC client secret is ONE value shared by both stacks: a Coolify team shared variable
-# DOOP_OIDC_CLIENT_SECRET, referenced as {{team.DOOP_OIDC_CLIENT_SECRET}} in both resources' env. Never paste it in chat.
+# Sign-in is Logto (d-arken/logto on Coolify: issuer https://auth.darkm.dev/oidc, console https://auth-admin.darkm.dev).
+# Logto app "doop", type Traditional web, redirect URI https://doop.darkm.dev/api/auth/oauth2/callback/oidc.
+# Set in Coolify: OIDC_CLIENT_ID (the app ID) and OIDC_CLIENT_SECRET (the app secret: paste it yourself, never in chat).
 #
 # Coolify fills the SERVICE_* variables itself (generated once, then kept):
 #   SERVICE_FQDN_DOOP_4400         domain, proxied to port 4400
@@ -26,10 +26,10 @@ services:
       - SECRETS_ENCRYPTION_KEYS=k1:${SERVICE_REALBASE64_32_SEALKEY}
       # Traefik (Coolify's proxy) overwrites X-Real-Ip with the client address; the app port is not published.
       - AUTH_IP_HEADERS=x-real-ip
-      - OIDC_ISSUER=${OIDC_ISSUER:-https://auth.darkm.dev/application/o/doop/}
-      - OIDC_CLIENT_ID=${OIDC_CLIENT_ID:-doop}
+      - OIDC_ISSUER=${OIDC_ISSUER:-https://auth.darkm.dev/oidc}
+      - OIDC_CLIENT_ID=${OIDC_CLIENT_ID:?required}
       - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET:?required}
-      - OIDC_PROVIDER_NAME=${OIDC_PROVIDER_NAME:-Authentik}
+      - OIDC_PROVIDER_NAME=${OIDC_PROVIDER_NAME:-darkm}
       - SIGNUP_EMAIL_DOMAINS=${SIGNUP_EMAIL_DOMAINS:-}
       - DEFAULT_LOCALE=${DEFAULT_LOCALE:-}
       # Optional: agent model, brand lookups, mail.
