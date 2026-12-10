@@ -1,0 +1,68 @@
+# Coolify: New resource → Private repository (GitHub App) → d-arken/doop, branch `main`,
+# build pack "Docker Compose", compose file `/docker-compose.coolify.yml`. Domain on the `doop` service: https://doop.darkm.dev
+#
+# Sign-in is Logto (d-arken/logto on Coolify: issuer https://auth.darkm.dev/oidc, console https://auth-admin.darkm.dev).
+# Logto app "doop", type Traditional web, redirect URI https://doop.darkm.dev/api/auth/oauth2/callback/oidc.
+# Set in Coolify: OIDC_CLIENT_ID (the app ID) and OIDC_CLIENT_SECRET (the app secret: paste it yourself, never in chat).
+#
+# Coolify fills the SERVICE_* variables itself (generated once, then kept):
+#   SERVICE_FQDN_DOOP_4400         domain, proxied to port 4400
+#   SERVICE_URL_DOOP               that domain with https://, used as BETTER_AUTH_URL
+#   SERVICE_PASSWORD_POSTGRES      database password
+#   SERVICE_PASSWORD_64_AUTH       signs sessions and OAuth tokens (rotating it signs everyone out)
+#   SERVICE_REALBASE64_32_SEALKEY  32 random bytes, seals stored user credentials. Never delete it: losing it loses them.
+#
+# First admin: production without SMTP promotes nobody from ADMIN_EMAILS, so after your first SSO sign-in run in the
+# Coolify terminal of `postgres`:  psql -U doop -c "update \"user\" set role='admin' where email='<you>'"
+# then in doop Admin → Sign-in turn email/password sign-up off and SSO auto-redirect on.
+services:
+  doop:
+    build: .
+    environment:
+      - SERVICE_FQDN_DOOP_4400
+      - BETTER_AUTH_URL=${SERVICE_URL_DOOP}
+      - DATABASE_URL=postgres://doop:${SERVICE_PASSWORD_POSTGRES}@postgres:5432/doop
+      - BETTER_AUTH_SECRET=${SERVICE_PASSWORD_64_AUTH}
+      - SECRETS_ENCRYPTION_KEYS=k1:${SERVICE_REALBASE64_32_SEALKEY}
+      # Traefik (Coolify's proxy) overwrites X-Real-Ip with the client address; the app port is not published.
+      - AUTH_IP_HEADERS=x-real-ip
+      - OIDC_ISSUER=${OIDC_ISSUER:-https://auth.darkm.dev/oidc}
+      - OIDC_CLIENT_ID=${OIDC_CLIENT_ID:?required}
+      - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET:?required}
+      - OIDC_PROVIDER_NAME=${OIDC_PROVIDER_NAME:-darkm}
+      - SIGNUP_EMAIL_DOMAINS=${SIGNUP_EMAIL_DOMAINS:-}
+      - DEFAULT_LOCALE=${DEFAULT_LOCALE:-}
+      # Optional: agent model, brand lookups, mail.
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - CONTEXT_DEV_API_KEY=${CONTEXT_DEV_API_KEY:-}
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASS=${SMTP_PASS:-}
+      - EMAIL_FROM=${EMAIL_FROM:-}
+    volumes:
+      # uploaded assets (./data/assets) while no S3 bucket is set
+      - doop-data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # longer than the server's shutdown limit (SHUTDOWN_LIMIT_MS, 15 s), so it can write what it has waiting
+    stop_grace_period: 20s
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      - POSTGRES_USER=doop
+      - POSTGRES_PASSWORD=${SERVICE_PASSWORD_POSTGRES}
+      - POSTGRES_DB=doop
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U doop -d doop']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  doop-data:
+  postgres-data:
